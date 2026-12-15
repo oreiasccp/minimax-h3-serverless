@@ -1,4 +1,4 @@
-"""RunPod Serverless handler for MiniMax-H3 (ComfyUI headless + lazy downloads + R2 relay)."""
+"""RunPod Serverless handler for MiniMax-H3 (ComfyUI headless + parallel lazy downloads + R2 relay)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -18,7 +19,7 @@ from graph_compiler import compile_recipe
 from media_io import download_media_to, extract_last_frame, probe_video, relay_config, upload_to_relay
 from model_manager import (
     MODEL_CATALOG,
-    ensure_catalog_asset,
+    ensure_catalog_assets_parallel,
     ensure_dynamic_lora,
     list_cached_models,
     required_assets_for_recipe,
@@ -27,7 +28,12 @@ from model_manager import (
 
 COMFY_DIR = Path(os.environ.get("COMFY_DIR", "/comfyui"))
 COMFY_URL = os.environ.get("COMFY_URL", "http://127.0.0.1:8188").rstrip("/")
+COMFY_LOG = Path(os.environ.get("COMFY_LOG", "/tmp/comfyui.log"))
 MAX_BASE64_BYTES = 6 * 1024 * 1024
+
+
+def _log(msg: str) -> None:
+    print(msg, flush=True)
 
 
 def _http_json(url: str, body: dict[str, Any] | None = None, timeout: int = 30) -> dict[str, Any]:
@@ -65,25 +71,106 @@ def _gpu_summary() -> dict[str, Any]:
     }
 
 
+def _tail_comfy_log(lines: int = 25) -> str:
+    if not COMFY_LOG.exists():
+        return ""
+    try:
+        content = COMFY_LOG.read_text(encoding="utf-8", errors="replace").splitlines()
+        return "\n".join(content[-lines:])
+    except OSError:
+        return ""
+
+
+def _start_ws_progress_logger(client_id: str, workflow: dict[str, Any], stop_evt: threading.Event) -> threading.Thread | None:
+    """Streams ComfyUI node transitions and diffusion step progress to stdout for RunPod live logs."""
+    try:
+        import websocket  # type: ignore
+    except ImportError:
+        return None
+
+    ws_url = COMFY_URL.replace("http://", "ws://").replace("https://", "wss://") + f"/ws?clientId={client_id}"
+
+    def _listen() -> None:
+        ws = None
+        last_node = None
+        last_step = (-1, -1)
+        t_start = time.time()
+        try:
+            ws = websocket.create_connection(ws_url, timeout=5)
+            ws.settimeout(2.0)
+            while not stop_evt.is_set():
+                try:
+                    raw = ws.recv()
+                except Exception:
+                    continue
+                if not isinstance(raw, str):
+                    continue
+                try:
+                    msg = json.loads(raw)
+                except ValueError:
+                    continue
+                mtype = msg.get("type")
+                data = msg.get("data") or {}
+                if mtype == "executing":
+                    node_id = data.get("node")
+                    if node_id is None:
+                        _log(f"[comfy] execution finished ({time.time() - t_start:.1f}s)")
+                        return
+                    if node_id != last_node:
+                        ctype = (workflow.get(str(node_id)) or {}).get("class_type", "?")
+                        _log(f"[comfy] +{time.time() - t_start:.1f}s node {node_id} ({ctype})")
+                        last_node = node_id
+                elif mtype == "progress":
+                    val, mx = int(data.get("value", 0)), int(data.get("max", 0))
+                    if mx > 0 and (val, mx) != last_step:
+                        _log(f"[comfy] +{time.time() - t_start:.1f}s step {val}/{mx} ({int(val * 100 / mx)}%)")
+                        last_step = (val, mx)
+                elif mtype == "execution_error":
+                    _log(f"[comfy] ERROR node {data.get('node_id')}: {data.get('exception_message', '')[:300]}")
+                    return
+        except Exception:
+            return
+        finally:
+            if ws is not None:
+                try:
+                    ws.close()
+                except Exception:
+                    pass
+
+    thread = threading.Thread(target=_listen, daemon=True)
+    thread.start()
+    return thread
+
+
 def _run_comfy_workflow(workflow: dict[str, Any], timeout_s: int = 1600) -> tuple[Path, float]:
     t0 = time.time()
     out_dir = COMFY_DIR / "output"
     before = {p for p in out_dir.rglob("*.mp4")} if out_dir.exists() else set()
+    client_id = uuid.uuid4().hex
+    stop_evt = threading.Event()
+    ws_thread = _start_ws_progress_logger(client_id, workflow, stop_evt)
 
-    queued = _http_json(f"{COMFY_URL}/prompt", body={"prompt": workflow}, timeout=30)
-    prompt_id = queued["prompt_id"]
+    try:
+        queued = _http_json(f"{COMFY_URL}/prompt", body={"prompt": workflow, "client_id": client_id}, timeout=30)
+        prompt_id = queued["prompt_id"]
+        _log(f"[comfy] queued prompt {prompt_id} ({len(workflow)} nodes)")
 
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
-        time.sleep(3)
-        hist = _http_json(f"{COMFY_URL}/history/{prompt_id}", timeout=15)
-        if prompt_id in hist:
-            status = hist[prompt_id].get("status", {})
-            if status.get("status_str") == "error":
-                raise RuntimeError(f"ComfyUI execution error: {json.dumps(status)[:800]}")
-            break
-    else:
-        raise TimeoutError(f"ComfyUI prompt {prompt_id} timed out after {timeout_s}s.")
+        deadline = time.time() + timeout_s
+        while time.time() < deadline:
+            time.sleep(3)
+            hist = _http_json(f"{COMFY_URL}/history/{prompt_id}", timeout=15)
+            if prompt_id in hist:
+                status = hist[prompt_id].get("status", {})
+                if status.get("status_str") == "error":
+                    tail = _tail_comfy_log(20)
+                    raise RuntimeError(f"ComfyUI execution error: {json.dumps(status)[:800]}\n--- comfyui.log ---\n{tail}")
+                break
+        else:
+            raise TimeoutError(f"ComfyUI prompt {prompt_id} timed out after {timeout_s}s.")
+    finally:
+        stop_evt.set()
+        if ws_thread is not None:
+            ws_thread.join(timeout=3)
 
     after = sorted(
         (p for p in out_dir.rglob("*.mp4") if p not in before),
@@ -122,6 +209,7 @@ def _publish_output(video_path: Path, job_id: str) -> dict[str, Any]:
     }
 
     if relay_url and relay_token:
+        t_up = time.time()
         vid_up = upload_to_relay(video_path, f"tmp/outputs/{job_id}/{video_path.name}")
         result["delivery"] = "r2_relay"
         result["video_url"] = vid_up["url"]
@@ -130,6 +218,7 @@ def _publish_output(video_path: Path, job_id: str) -> dict[str, Any]:
             lf_up = upload_to_relay(last_frame, f"tmp/outputs/{job_id}/{last_frame.name}")
             result["last_frame_url"] = lf_up["url"]
             result["last_frame_key"] = lf_up["key"]
+        _log(f"[relay] uploaded {video_path.name} ({result['size_bytes']/1e6:.2f} MB) in {time.time() - t_up:.2f}s")
         return result
 
     if video_path.stat().st_size <= MAX_BASE64_BYTES:
@@ -149,6 +238,7 @@ def handle_job(job: dict[str, Any]) -> dict[str, Any]:
     job_id = str(job.get("id") or uuid.uuid4().hex[:12])
     action = str(inp.get("action") or ("workflow" if "workflow" in inp else "recipe")).lower()
     models_root = resolve_models_root(COMFY_DIR)
+    max_dl_workers = int(os.environ.get("DOWNLOAD_CONCURRENCY", "4"))
 
     if action == "inventory":
         wait_for_comfy(timeout_s=60)
@@ -164,25 +254,32 @@ def handle_job(job: dict[str, Any]) -> dict[str, Any]:
         }
 
     if action == "sync_models":
-        assets = [ensure_catalog_asset(k, models_root) for k in (inp.get("catalog_keys") or [])]
+        t_dl = time.time()
+        assets = ensure_catalog_assets_parallel(list(inp.get("catalog_keys") or []), models_root, max_workers=max_dl_workers)
         loras = [ensure_dynamic_lora(l, models_root) for l in (inp.get("loras") or [])]
-        return {"action": "sync_models", "assets": assets, "loras": loras, "total_s": round(time.time() - t_total, 2)}
+        return {
+            "action": "sync_models",
+            "assets": assets,
+            "loras": loras,
+            "download_wall_s": round(time.time() - t_dl, 2),
+            "total_s": round(time.time() - t_total, 2),
+        }
 
     wait_for_comfy(timeout_s=180)
     downloads: list[dict[str, Any]] = []
     input_dir = COMFY_DIR / "input"
+    t_dl = time.time()
 
     if action == "workflow":
-        for key in (inp.get("catalog_keys") or []):
-            downloads.append(ensure_catalog_asset(key, models_root))
+        downloads.extend(ensure_catalog_assets_parallel(list(inp.get("catalog_keys") or []), models_root, max_workers=max_dl_workers))
         for lora in (inp.get("loras") or []):
             downloads.append(ensure_dynamic_lora(lora, models_root))
         if inp.get("media"):
             _stage_media_inputs(inp["media"], input_dir)
         workflow = inp["workflow"]
     elif action == "recipe":
-        for key in required_assets_for_recipe(inp):
-            downloads.append(ensure_catalog_asset(key, models_root))
+        req_keys = required_assets_for_recipe(inp)
+        downloads.extend(ensure_catalog_assets_parallel(req_keys, models_root, max_workers=max_dl_workers))
         resolved_loras = [ensure_dynamic_lora(l, models_root) for l in (inp.get("loras") or [])]
         downloads.extend(resolved_loras)
         staged_media = _stage_media_inputs(inp.get("media") or {}, input_dir)
@@ -190,12 +287,16 @@ def handle_job(job: dict[str, Any]) -> dict[str, Any]:
     else:
         raise ValueError(f"Unsupported action: {action}")
 
-    video_path, gen_s = _run_comfy_workflow(workflow, timeout_s=int(inp.get("timeout_s", 1500)))
+    download_wall_s = round(time.time() - t_dl, 2)
+    _log(f"[job {job_id}] models ready in {download_wall_s}s wall-clock")
+
+    video_path, gen_s = _run_comfy_workflow(workflow, timeout_s=int(inp.get("timeout_s", 1600)))
     output = _publish_output(video_path, job_id)
     output.update({
         "action": action,
         "gen_s": gen_s,
-        "download_s": round(sum(d.get("download_s", 0.0) for d in downloads), 2),
+        "download_s": download_wall_s,
+        "download_sum_s": round(sum(d.get("download_s", 0.0) for d in downloads), 2),
         "downloads": downloads,
         "total_s": round(time.time() - t_total, 2),
         "hardware": _gpu_summary(),

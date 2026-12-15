@@ -24,9 +24,9 @@ pytest -q
 python deploy_runpod.py --image ghcr.io/oreiasccp/minimax-h3-serverless:latest --gpu-ids ADA_48_PRO --dry-run
 python deploy_runpod.py --image ghcr.io/oreiasccp/minimax-h3-serverless:latest --gpu-ids ADA_48_PRO
 
-# 3. Gerar vídeo via CLI (Draft 8-step PDD -> Hero 20-step + 2K)
-python client/h3_runpod.py --mode t2va --preset pdd_8 --seconds 5.17 --prompt-file cena.txt --out draft.mp4
-python client/h3_runpod.py --mode t2va --preset full_20 --frames 362 --upscale-2k --prompt-file cena.txt --out hero_2k.mp4
+# 3. Gerar vídeo via CLI (Draft 6-step Flex pruned -> Hero 20-step unpruned + 2K)
+python client/h3_runpod.py --mode t2va --preset flex_6 --quality pruned --seconds 5.17 --prompt-file cena.txt --out draft.mp4
+python client/h3_runpod.py --mode t2va --preset full_20 --quality unpruned --frames 362 --upscale-2k --prompt-file cena.txt --out hero_2k.mp4
 
 # 4. Modo Pod On-Demand (sessão longa com UI visual usando a MESMA imagem)
 python deploy_runpod.py --mode pod --pod-action up --gpu-type "NVIDIA L40S"

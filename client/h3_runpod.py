@@ -129,6 +129,8 @@ def build_payload(args: argparse.Namespace, env: dict[str, str]) -> dict:
         "action": "recipe",
         "mode": args.mode,
         "speed": args.preset,
+        "quality": args.quality,
+        "sol_attn": not args.no_sol_attn,
         "prompt": prompt,
         "width": w,
         "height": h,
@@ -136,6 +138,8 @@ def build_payload(args: argparse.Namespace, env: dict[str, str]) -> dict:
         "upscale_2k": args.upscale_2k,
         "loras": [parse_lora_arg(x) for x in args.lora],
     }
+    if args.sol_tau is not None:
+        payload["sol_attn_tau"] = args.sol_tau
     if args.frames is not None:
         payload["frames"] = args.frames
     else:
@@ -153,7 +157,10 @@ def main() -> None:
     ap.add_argument("--health", action="store_true")
     ap.add_argument("--inventory", action="store_true")
     ap.add_argument("--mode", choices=["t2va", "i2va", "fl2va", "l2va", "ref2va", "controlnet"], default="t2va")
-    ap.add_argument("--preset", choices=["full_20", "pdd_8", "turbo_8", "flex_6"], default="pdd_8")
+    ap.add_argument("--preset", choices=["full_20", "flex_6", "turbo_8"], default="full_20")
+    ap.add_argument("--quality", choices=["pruned", "unpruned", "bf16"], default="unpruned")
+    ap.add_argument("--no-sol-attn", action="store_true", help="Desliga Sol-Attn + FusedModulation + ChunkFFN")
+    ap.add_argument("--sol-tau", type=float, default=None, help="Threshold tau do Sol-Attn (1.0=alta fidelidade, 1.3=mais rápido)")
     ap.add_argument("--prompt", default=None)
     ap.add_argument("--prompt-file", default=None)
     ap.add_argument("--workflow", default=None, help="Caminho para workflow_api.json arbitrário")

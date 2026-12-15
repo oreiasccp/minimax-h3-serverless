@@ -1,5 +1,6 @@
 runpod>=1.7.7
-huggingface_hub>=0.28.0
-hf_transfer>=0.1.9
+huggingface_hub>=0.32.0
+hf_xet>=1.1.0
+websocket-client>=1.8.0
 av>=13.0.0
 pyyaml>=6.0.2

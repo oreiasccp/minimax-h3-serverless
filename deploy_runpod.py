@@ -65,7 +65,12 @@ def gql(api_key: str, query: str, variables: dict | None = None) -> dict:
 
 
 def build_env_pairs(env: dict[str, str], runpod_mode: str) -> list[dict[str, str]]:
-    pairs = [{"key": "RUNPOD_MODE", "value": runpod_mode}, {"key": "HF_HUB_ENABLE_HF_TRANSFER", "value": "1"}]
+    pairs = [
+        {"key": "RUNPOD_MODE", "value": runpod_mode},
+        {"key": "HF_XET_HIGH_PERFORMANCE", "value": "1"},
+        {"key": "HF_HUB_DISABLE_PROGRESS_BARS", "value": "1"},
+        {"key": "DOWNLOAD_CONCURRENCY", "value": "4"},
+    ]
     for key in ("MEDIA_RELAY_URL", "MEDIA_RELAY_TOKEN", "HF_TOKEN", "CIVITAI_TOKEN", "R2_MIRROR_BASE_URL"):
         if env.get(key):
             pairs.append({"key": key, "value": env[key]})
@@ -166,8 +171,8 @@ def main() -> None:
     ap.add_argument("--gpu-ids", default="ADA_48_PRO", help="Pool Serverless: ADA_48_PRO (L40S 48GB), BLACKWELL_96 (RTX PRO 6000 96GB), AMPERE_80 (A100 80GB)")
     ap.add_argument("--workers-min", type=int, default=0)
     ap.add_argument("--workers-max", type=int, default=1)
-    ap.add_argument("--idle-timeout", type=int, default=120, help="Segundos quente após último job")
-    ap.add_argument("--container-disk-gb", type=int, default=100)
+    ap.add_argument("--idle-timeout", type=int, default=60, help="Segundos quente após último job")
+    ap.add_argument("--container-disk-gb", type=int, default=120)
     ap.add_argument("--execution-timeout-ms", type=int, default=1800000)
     ap.add_argument("--flashboot", action=argparse.BooleanOptionalAction, default=True)
     ap.add_argument("--pod-action", choices=["up", "down", "status"], default="status")
