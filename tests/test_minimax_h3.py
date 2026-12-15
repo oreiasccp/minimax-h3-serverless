@@ -186,3 +186,23 @@ def test_handler_recipe_dispatch_mocked(tmp_path: Path):
         assert res["probe"]["nb_frames"] == 124
         assert len(res["downloads"]) == 4
         assert res["downloads"][0]["key"] == "fl2va_unpruned"
+
+
+def test_run_comfy_workflow_interrupts_on_timeout(tmp_path: Path):
+    calls: list[str] = []
+
+    def fake_http(url: str, body=None, timeout: int = 30):
+        calls.append(url)
+        if url.endswith("/prompt"):
+            return {"prompt_id": "p-timeout"}
+        return {}
+
+    with (
+        mock.patch.object(handler, "COMFY_DIR", tmp_path),
+        mock.patch.object(handler, "_start_ws_progress_logger", return_value=None),
+        mock.patch.object(handler, "_http_json", side_effect=fake_http),
+    ):
+        with pytest.raises(TimeoutError, match="p-timeout"):
+            handler._run_comfy_workflow({"1": {"class_type": "UNETLoader"}}, timeout_s=0)
+    assert any(u.endswith("/interrupt") for u in calls)
+

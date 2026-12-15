@@ -173,7 +173,7 @@ def main() -> None:
     ap.add_argument("--workers-max", type=int, default=1)
     ap.add_argument("--idle-timeout", type=int, default=60, help="Segundos quente após último job")
     ap.add_argument("--container-disk-gb", type=int, default=120)
-    ap.add_argument("--execution-timeout-ms", type=int, default=1800000)
+    ap.add_argument("--execution-timeout-ms", type=int, default=3600000)
     ap.add_argument("--flashboot", action=argparse.BooleanOptionalAction, default=True)
     ap.add_argument("--pod-action", choices=["up", "down", "status"], default="status")
     ap.add_argument("--pod-id", default=None)

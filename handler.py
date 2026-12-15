@@ -142,7 +142,7 @@ def _start_ws_progress_logger(client_id: str, workflow: dict[str, Any], stop_evt
     return thread
 
 
-def _run_comfy_workflow(workflow: dict[str, Any], timeout_s: int = 1600) -> tuple[Path, float]:
+def _run_comfy_workflow(workflow: dict[str, Any], timeout_s: int = 3300) -> tuple[Path, float]:
     t0 = time.time()
     out_dir = COMFY_DIR / "output"
     before = {p for p in out_dir.rglob("*.mp4")} if out_dir.exists() else set()
@@ -166,6 +166,10 @@ def _run_comfy_workflow(workflow: dict[str, Any], timeout_s: int = 1600) -> tupl
                     raise RuntimeError(f"ComfyUI execution error: {json.dumps(status)[:800]}\n--- comfyui.log ---\n{tail}")
                 break
         else:
+            try:
+                _http_json(f"{COMFY_URL}/interrupt", body={}, timeout=5)
+            except Exception:
+                pass
             raise TimeoutError(f"ComfyUI prompt {prompt_id} timed out after {timeout_s}s.")
     finally:
         stop_evt.set()
@@ -290,7 +294,7 @@ def handle_job(job: dict[str, Any]) -> dict[str, Any]:
     download_wall_s = round(time.time() - t_dl, 2)
     _log(f"[job {job_id}] models ready in {download_wall_s}s wall-clock")
 
-    video_path, gen_s = _run_comfy_workflow(workflow, timeout_s=int(inp.get("timeout_s", 1600)))
+    video_path, gen_s = _run_comfy_workflow(workflow, timeout_s=int(inp.get("timeout_s", 3300)))
     output = _publish_output(video_path, job_id)
     output.update({
         "action": action,

@@ -103,7 +103,12 @@ def build_payload(args: argparse.Namespace, env: dict[str, str]) -> dict:
         return {"action": "inventory"}
     if args.workflow:
         wf = json.loads(Path(args.workflow).read_text(encoding="utf-8"))
-        return {"action": "workflow", "workflow": wf, "loras": [parse_lora_arg(x) for x in args.lora]}
+        return {
+            "action": "workflow",
+            "workflow": wf,
+            "timeout_s": max(60, int(args.timeout) - 120),
+            "loras": [parse_lora_arg(x) for x in args.lora],
+        }
 
     prompt = args.prompt
     if args.prompt_file:
@@ -136,6 +141,7 @@ def build_payload(args: argparse.Namespace, env: dict[str, str]) -> dict:
         "height": h,
         "seed": args.seed,
         "upscale_2k": args.upscale_2k,
+        "timeout_s": max(60, int(args.timeout) - 120),
         "loras": [parse_lora_arg(x) for x in args.lora],
     }
     if args.sol_tau is not None:
@@ -177,7 +183,7 @@ def main() -> None:
     ap.add_argument("--control-strength", type=float, default=0.85)
     ap.add_argument("--upscale-2k", action="store_true")
     ap.add_argument("--out", default="minimax_h3_out.mp4")
-    ap.add_argument("--timeout", type=int, default=1800)
+    ap.add_argument("--timeout", type=int, default=3600)
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
