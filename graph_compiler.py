@@ -116,6 +116,8 @@ def compile_recipe(
                 "thresh_type": "diag",
                 "int8_qk": False,
                 "int8_pv": False,
+                "sink_conditioning": "exact_kv",
+                "dense_blocks": str(recipe.get("sol_dense_blocks", "0-1,-1" if speed == "full_20" else "")),
             },
         }
         model_ref = [sol_id, 0]

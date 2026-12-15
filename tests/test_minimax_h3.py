@@ -62,6 +62,8 @@ def test_compile_wires_sol_attn_and_rejects_broken_pdd8():
     assert "MiniMaxH3MemoryEfficientSolAttentionPatch" in classes
     sol = next(n for n in wf.values() if n["class_type"] == "MiniMaxH3MemoryEfficientSolAttentionPatch")
     assert sol["inputs"]["tau"] == 1.0
+    assert sol["inputs"]["sink_conditioning"] == "exact_kv"
+    assert sol["inputs"]["dense_blocks"] == "0-1,-1"
     assert wf["1"]["inputs"]["unet_name"] == "minimax_h3_fl2va_int8_convrot.safetensors"
     assert wf["3"]["inputs"]["vae_name"] == "minimax_h3_video_vae_fp16.safetensors"
 
