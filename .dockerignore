@@ -1,0 +1,11 @@
+.git
+.github
+tests
+client
+cloudflare_relay
+.env
+*.mp4
+*.png
+*.jpg
+__pycache__
+.pytest_cache

@@ -1,0 +1,18 @@
+# Minimal Cloudflare Worker media relay for minimax-h3-serverless (R2 bucket: minimax-h3-media).
+name = "minimax-h3-media-relay"
+main = "worker.js"
+compatibility_date = "2026-12-15"
+workers_dev = true
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
+
+[[r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "minimax-h3-media"
+
+# Set secret via: wrangler secret put MEDIA_RELAY_TOKEN
+
